@@ -2,8 +2,9 @@ name: Taipei Parking Auto Downloader
 
 on:
   schedule:
-    - cron: '0 * * * *'
-  workflow_dispatch:
+    # 💡 終極修正：這行代表每隔 5 分鐘（如 0分、5分、10分...），GitHub 雲端主機會強制醒來抓資料
+    - cron: '*/5 * * * *'
+  workflow_dispatch: # 保留手動觸發開關
 
 jobs:
   run-crawler:
@@ -20,19 +21,13 @@ jobs:
       with:
         python-version: '3.10'
 
-    - name: 3. 安裝 requests 連線套件
-      run: pip install requests
-
-    - name: 4. 執行全自動下載更新
-      env:
-        TDX_CLIENT_ID: ${{ secrets.TDX_CLIENT_ID }}
-        TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
+    - name: 3. 執行全自動下載更新
       run: python crawler.py
 
-    - name: 5. 自動將更新完的 CSV 數據儲存同步
+    - name: 4. 自動將更新完的 CSV 數據儲存同步
       run: |
         git config --local user.email "action@github.com"
         git config --local user.name "GitHub Action Bot"
         git add taipei_parking_history_database.csv || true
-        git commit -m "自動下載更新：$(date '+%Y-%m-%d %H:%M:%S')" -a || true
+        git commit -m "5分鐘自動下載更新：$(date '+%Y-%m-%d %H:%M:%S')" -a || true
         git push

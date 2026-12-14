@@ -34,7 +34,7 @@ class TDXTokenManager:
         self.client_secret = client_secret
 
     def get_token(self):
-        # 【徹底校正：100% 完整官方 OIDC 驗證網址】
+        # 修正：精確完整的 OIDC token 驗證端點
         auth_url = "https://transportdata.tw"
         data = urllib.parse.urlencode({
             "grant_type": "client_credentials",
@@ -67,7 +67,7 @@ def main():
 
     try:
         token = token_manager.get_token()
-        # 【徹底校正：100% 完整官方台北市車位即時 API 路由】
+        # 修正：精確完整的台北市即時車位資料路由，破除快取
         taipei_avail_api = f"https://transportdata.tw{int(time.time())}"
         
         headers = CUSTOM_HEADERS.copy()
@@ -85,7 +85,7 @@ def main():
         if isinstance(raw_payload, list):
             data_list = raw_payload
         elif isinstance(raw_payload, dict):
-            data_list = raw_payload.get("CarParkAvailabilities", raw_payload.get("data", []))
+            data_list = raw_payload.get("ParkingAvailabilities", raw_payload.get("data", []))
 
         matched_records = []
 

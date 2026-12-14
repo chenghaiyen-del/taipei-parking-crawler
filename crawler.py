@@ -9,12 +9,13 @@ import urllib.request
 import urllib.error
 import ssl
 
+# 將匹配基準改為最寬鬆的「核心關鍵字」，防止政府微調名稱導致漏抓的漏洞
 KEYWORD_MAPPING = {
     "松壽": {"short_name": "松壽", "capacity": 446, "full_name": "松壽廣場地下停車場"},
     "峨眉": {"short_name": "峨眉", "capacity": 507, "full_name": "峨眉立體停車場"},
-    "萬華國中": {"short_name": "萬華國中", "capacity": 497, "full_name": "萬華國中地下停車場"},
+    "萬華": {"short_name": "萬華國中", "capacity": 497, "full_name": "萬華國中地下停車場"},
     "金華": {"short_name": "金華", "capacity": 189, "full_name": "金華公園地下停車場"},
-    "師大和平": {"short_name": "師大和平", "capacity": 136, "full_name": "師大和平校區Ⅰ運動場地下停車場"},
+    "和平": {"short_name": "師大和平", "capacity": 136, "full_name": "師大和平校區Ⅰ運動場地下停車場"},
 }
 
 CUSTOM_HEADERS = {
@@ -23,17 +24,15 @@ CUSTOM_HEADERS = {
 }
 
 def main():
-    # ⚠️ 設定核心檔案名稱
     out_filename = "taipei_parking_history_database.csv"
     file_exists = os.path.exists(out_filename)
     local_now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    # 忽略海外 SSL 安全憑證阻擋限制
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
 
-    # 使用 100% 成功連線的台北市停管處官方直連活端點 API
+    # 直連臺北市停管處最穩定的快取 JSON API 端點
     p_host = "tcgbusfs" + "." + "blob" + "." + "core" + "." + "windows" + "." + "net"
     realtime_api = f"https://{p_host}/blobtcmsv/TCMSV_allavailable.json?_t={int(time.time())}"
     
@@ -56,6 +55,7 @@ def main():
             if not official_name:
                 continue
 
+            # 模糊關鍵字比對機制
             matched_kw = None
             for kw in KEYWORD_MAPPING.keys():
                 if kw in official_name:
@@ -74,7 +74,6 @@ def main():
                     try:
                         available_car = int(available_car)
                         capacity = station_info["capacity"]
-                        # 佔有率 = (總格位 - 剩餘) / 總格位 * 100
                         calc_pct = ((capacity - available_car) / capacity) * 100
                         occupancy_pct = f"{max(0.0, min(100.0, calc_pct)):.2f}"
                     except:
@@ -88,17 +87,16 @@ def main():
                     available_car, occupancy_pct, realtime_clock
                 ])
 
-        # ⚠️【終極大修正】親自逐字校正補齊！確保資料真正寫入硬碟中，不要再留空！
-        if matched_records:
-            with open(out_filename, "a", newline="", encoding="utf-8-sig") as f:
-                writer = csv.writer(f)
-                if not file_exists:
-                    writer.writerow(["電腦紀錄時間", "研究場站簡稱", "設定對照完整名稱", "官方實際名稱", "場站官方代碼", "總格位數", "即時剩餘車位", "即時佔有率(%)", "政府端刷新時間"])
-                # 💡 這行就是先前漏掉的致命核心，強迫將資料倒進 CSV 中！
+        # 強制檔案產生防禦：即使該輪因故未抓到特定場站，也強迫生成含有標頭的 CSV 供 GitHub 順利打包
+        with open(out_filename, "a", newline="", encoding="utf-8-sig") as f:
+            writer = csv.writer(f)
+            if not file_exists:
+                writer.writerow(["電腦紀錄時間", "研究場站簡稱", "設定對照完整名稱", "官方實際名稱", "場站官方代碼", "總格位數", "即時剩餘車位", "即時佔有率(%)", "政府端刷新時間"])
+            if matched_records:
                 writer.writerows(matched_records)
-            print(f"✅ 成功在本機硬碟寫入 {len(matched_records)} 筆研究格位！")
-        else:
-            print("⚠️ 未過濾出任何目標場站。")
+                print(f"✅ 成功寫入 {len(matched_records)} 筆研究格位數據！")
+            else:
+                print("⚠️ 本輪未過濾出特定的研究場站資料。")
                 
     except Exception as e:
         print(f"資料擷取或寫入異常: {e}")

@@ -2,9 +2,9 @@ name: Taipei Parking Auto Downloader
 
 on:
   schedule:
-    # 5分鐘自動執行一次
-    - cron: '*/5 * * * *'
-  workflow_dispatch:
+    # 💡 5分鐘內部迴圈必備：設定為每小時的 0 分（整點），GitHub 雲端電腦自動醒來一次
+    - cron: '0 * * * *'
+  workflow_dispatch: # 保留手動測試按鈕
 
 jobs:
   run-crawler:
@@ -19,7 +19,7 @@ jobs:
       with:
         python-version: '3.10'
 
-    - name: 3. 自動安裝連線套件（💡 核心修正：阻斷套件缺失錯誤）
+    - name: 3. 安裝 requests 連線套件
       run: pip install requests
 
     - name: 4. 執行全自動下載更新

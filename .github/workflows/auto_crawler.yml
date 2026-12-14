@@ -2,9 +2,9 @@ name: Taipei Parking Auto Downloader
 
 on:
   schedule:
-    # 每 5 分鐘全自動在雲端醒來執行一次
+    # 5分鐘自動執行一次
     - cron: '*/5 * * * *'
-  workflow_dispatch: # 保留手動點擊「Run workflow」的按鈕
+  workflow_dispatch:
 
 jobs:
   run-crawler:
@@ -19,10 +19,16 @@ jobs:
       with:
         python-version: '3.10'
 
-    - name: 3. 執行全自動下載更新
+    - name: 3. 自動安裝連線套件（💡 核心修正：阻斷套件缺失錯誤）
+      run: pip install requests
+
+    - name: 4. 執行全自動下載更新
+      env:
+        TDX_CLIENT_ID: ${{ secrets.TDX_CLIENT_ID }}
+        TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
       run: python crawler.py
 
-    - name: 4. 強迫在網頁最下方長出 Artifacts 保險箱
+    - name: 5. 強迫在網頁最下方長出 Artifacts 保險箱
       uses: actions/upload-artifact@v4
       with:
         name: taipei_parking_data_package

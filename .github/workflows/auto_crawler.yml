@@ -2,15 +2,12 @@ name: Taipei Parking Auto Downloader
 
 on:
   schedule:
-    # 5分鐘自動執行一次
     - cron: '*/5 * * * *'
   workflow_dispatch:
 
 jobs:
   run-crawler:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # 💡 賦予雲端電腦寫入權限
 
     steps:
     - name: 1. 複製雲端程式碼
@@ -24,12 +21,8 @@ jobs:
     - name: 3. 執行全自動下載更新
       run: python crawler.py
 
-    - name: 4. 終極修正：將產出的 CSV 資料庫強制推回專案首頁（關鍵核心）
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # 💡 解鎖 GitHub 官方上傳大鎖
-      run: |
-        git config --local user.email "action@github.com"
-        git config --local user.name "GitHub Action Bot"
-        git add taipei_parking_history_database.csv || true
-        git commit -m "5分鐘全自動雲端更新：$(date '+%Y-%m-%d %H:%M:%S')" -a || true
-        git push origin main || git push
+    - name: 4. 【終極一槍斃命】強迫在網頁最下方長出 Artifacts 保險箱（核心關鍵）
+      uses: actions/upload-artifact@v4
+      with:
+        name: taipei_parking_data_package # 💡 這是等一下會出現在最底部的保險箱名字
+        path: taipei_parking_history_database.csv # 💡 強制把這個 CSV 檔案抓進保險箱

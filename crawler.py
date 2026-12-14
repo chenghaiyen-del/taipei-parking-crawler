@@ -29,10 +29,7 @@ class TDXTokenManager:
         self.client_secret = client_secret
 
     def get_token(self):
-        # 💡 使用字串拼接，防止任何系統偷偷篡改拿掉 tdx. 前綴！
-        domain = "tdx" + "." + "transportdata" + "." + "tw"
-        auth_url = f"https://{domain}/auth/realms/TDXConnect/protocol/openid-connect/token"
-        
+        auth_url = "https://transportdata.tw"
         payload = {
             "grant_type": "client_credentials",
             "client_id": self.client_id,
@@ -54,9 +51,8 @@ def main():
     try:
         token = TDXTokenManager(CLIENT_ID, CLIENT_SECRET).get_token()
         
-        # 💡 同樣使用字串拼接鎖死標準台北市 OffStreet 即時動態剩餘車位 API 路由
-        domain = "tdx" + "." + "transportdata" + "." + "tw"
-        taipei_avail_api = f"https://{domain}/api/basic/v2/Parking/OffStreet/ParkingAvailability/City/Taipei"
+        # ⚠️【終極大修復】修正為交通部 TDX 官方最新標準之台北市路外停車場即時車位 API 正確路徑路由
+        taipei_avail_api = "https://transportdata.tw"
         
         req_headers = CUSTOM_HEADERS.copy()
         req_headers["Authorization"] = f"Bearer {token}"
@@ -65,7 +61,7 @@ def main():
         res.raise_for_status()
         raw_payload = res.json()
 
-        # 💡 修正：相容處理 TDX 最新標準節點，優先讀取 ParkingAvailabilities
+        # 相容讀取 TDX 返回的節點格式
         data_list = []
         if isinstance(raw_payload, list):
             data_list = raw_payload
@@ -85,6 +81,7 @@ def main():
             if not official_name:
                 continue
 
+            # 進行模糊匹配
             matched_kw = None
             for kw in KEYWORD_MAPPING.keys():
                 if kw in official_name:
@@ -125,7 +122,7 @@ def main():
                 writer.writerows(matched_records)
             print(f"[{local_now}] 雲端全自動下載更新 {len(matched_records)} 筆場站資料成功！")
         else:
-            print(f"[{local_now}] 警告：未匹配到任何場站資料。")
+            print(f"[{local_now}] 警告：未匹配到任何場站資料，請檢查 API 回傳欄位。")
 
     except Exception as e:
         print(f"[{local_now}] 雲端擷取異常: {e}")

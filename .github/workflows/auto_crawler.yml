@@ -2,15 +2,15 @@ name: Taipei Parking Auto Downloader
 
 on:
   schedule:
-    # 💡 終極修正：這行代表每隔 5 分鐘（如 0分、5分、10分...），GitHub 雲端主機會強制醒來抓資料
+    # 每 5 分鐘全自動醒來抓取一次
     - cron: '*/5 * * * *'
-  workflow_dispatch: # 保留手動觸發開關
+  workflow_dispatch: # 手動觸發開關
 
 jobs:
   run-crawler:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write # 賦予雲端主機正式的寫入權限
 
     steps:
     - name: 1. 複製雲端程式碼
@@ -24,10 +24,12 @@ jobs:
     - name: 3. 執行全自動下載更新
       run: python crawler.py
 
-    - name: 4. 自動將更新完的 CSV 數據儲存同步
+    - name: 4. 自動將更新完的 CSV 數據儲存同步（⚠️ 灌入安全令牌解鎖上傳限制）
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # 💡 這行就是今晚強制檔案現身的最關鍵密碼！
       run: |
         git config --local user.email "action@github.com"
         git config --local user.name "GitHub Action Bot"
         git add taipei_parking_history_database.csv || true
-        git commit -m "5分鐘自動下載更新：$(date '+%Y-%m-%d %H:%M:%S')" -a || true
-        git push
+        git commit -m "5分鐘全自動雲端更新：$(date '+%Y-%m-%d %H:%M:%S')" -a || true
+        git push origin main || git push

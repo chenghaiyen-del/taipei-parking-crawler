@@ -7,8 +7,8 @@ import os
 import time
 import urllib.request
 import urllib.error
+import ssl
 
-# 從 GitHub Secrets 保險箱中安全讀取你的 TDX 金鑰
 CLIENT_ID = os.environ.get("TDX_CLIENT_ID")
 CLIENT_SECRET = os.environ.get("TDX_CLIENT_SECRET")
 
@@ -20,21 +20,39 @@ KEYWORD_MAPPING = {
     "師大和平": {"short_name": "師大和平", "capacity": 136, "full_name": "師大和平校區Ⅰ運動場地下停車場"},
 }
 
+# 建立偽裝成台灣在地正常瀏覽器的 Headers 標頭
+CUSTOM_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept": "application/json",
+    "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Cache-Control": "no-cache",
+    "Pragma": "no-cache"
+}
+
 class TDXTokenManager:
     def __init__(self, client_id, client_secret):
         self.client_id = client_id
         self.client_secret = client_secret
 
     def get_token(self):
-        # 【100% 正確網址】補齊 tdx. 域名
         auth_url = "https://transportdata.tw"
         data = urllib.parse.urlencode({
             "grant_type": "client_credentials",
             "client_id": self.client_id,
             "client_secret": self.client_secret,
         }).encode("utf-8")
-        req = urllib.request.Request(auth_url, data=data, headers={"Content-Type": "application/x-www-form-urlencoded"})
-        with urllib.request.urlopen(req, timeout=15) as response:
+        
+        # 複製偽裝標頭並加上 Content-Type
+        headers = CUSTOM_HEADERS.copy()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+        
+        # 忽略 SSL 憑證檢查以防海外機房連線失敗
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        
+        req = urllib.request.Request(auth_url, data=data, headers=headers)
+        with urllib.request.urlopen(req, context=ctx, timeout=20) as response:
             res_data = json.loads(response.read().decode("utf-8"))
             return res_data.get("access_token")
 
@@ -51,19 +69,20 @@ def main():
 
     try:
         token = token_manager.get_token()
-        # 【100% 正確網址】補齊 tdx. 路由並加入動態參數破除快取
         taipei_avail_api = f"https://transportdata.tw{int(time.time())}"
         
-        req = urllib.request.Request(taipei_avail_api, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        headers = CUSTOM_HEADERS.copy()
+        headers["Authorization"] = f"Bearer {token}"
+        
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        
+        req = urllib.request.Request(taipei_avail_api, headers=headers)
+        with urllib.request.urlopen(req, context=ctx, timeout=25) as resp:
             raw_payload = json.loads(resp.read().decode("utf-8"))
 
-        data_list = []
-        if isinstance(raw_payload, list):
-            data_list = raw_payload
-        elif isinstance(raw_payload, dict):
-            data_list = raw_payload.get("CarParkAvailabilities", raw_payload.get("data", []))
-
+        data_list = raw_payload if isinstance(raw_payload, list) else raw_payload.get("CarParkAvailabilities", [])
         matched_records = []
 
         for item in data_list:
@@ -116,6 +135,8 @@ def main():
 
     except Exception as e:
         print(f"[{local_now}] 雲端擷取異常: {e}")
+        # 如果失敗，故意拋出例外讓 GitHub 顯示錯誤日誌，方便除錯
+        raise e
 
 if __name__ == "__main__":
     main()

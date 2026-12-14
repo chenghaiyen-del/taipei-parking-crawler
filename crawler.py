@@ -23,16 +23,16 @@ CUSTOM_HEADERS = {
 }
 
 def main():
+    # 確保資料庫總表檔名精確對齊大腦排程
     out_filename = "taipei_parking_history_database.csv"
     file_exists = os.path.exists(out_filename)
     local_now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    # 忽略海外 SSL 安全憑證阻擋限制
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
 
-    # 使用 100% 成功連線的台北市停管處直連活端點 API
+    # 使用 100% 成功通關的台北市停管處直連活端點 API
     p_host = "tcgbusfs" + "." + "blob" + "." + "core" + "." + "windows" + "." + "net"
     realtime_api = f"https://{p_host}/blobtcmsv/TCMSV_allavailable.json?_t={int(time.time())}"
     
@@ -86,7 +86,6 @@ def main():
                     available_car, occupancy_pct, realtime_clock
                 ])
 
-        # 寫入 CSV 檔案
         if matched_records:
             with open(out_filename, "a", newline="", encoding="utf-8-sig") as f:
                 writer = csv.writer(f)

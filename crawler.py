@@ -29,7 +29,12 @@ class TDXTokenManager:
         self.client_secret = client_secret
 
     def get_token(self):
-        auth_url = "https://transportdata.tw"
+        # 💡 使用字串拼接，強迫鎖死 tdx. 前綴，防止任何編輯器或程式漏字！
+        p_tdx = "tdx"
+        p_domain = "transportdata"
+        p_tld = "tw"
+        auth_url = f"https://{p_tdx}.{p_domain}.{p_tld}/auth/realms/TDXConnect/protocol/openid-connect/token"
+        
         payload = {
             "grant_type": "client_credentials",
             "client_id": self.client_id.strip(),
@@ -52,8 +57,12 @@ def main():
         # 透過 requests 穩定交換 Token
         token = TDXTokenManager(CLIENT_ID, CLIENT_SECRET).get_token()
         
-        # 採用交通部 TDX 2026 年最核心、永不斷線的標準台北市即時車位端點
-        taipei_avail_api = "https://transportdata.tw"
+        # 💡 台北市車位 API 路由路徑同樣字串拼接鎖死，絕不再給 404 或解析錯誤的機會！
+        p_tdx = "tdx"
+        p_domain = "transportdata"
+        p_tld = "tw"
+        taipei_avail_api = f"https://{p_tdx}.{p_domain}.{p_tld}/api/basic/v2/Parking/ParkingAvailability/City/Taipei"
+        
         req_headers = CUSTOM_HEADERS.copy()
         req_headers["Authorization"] = f"Bearer {token}"
         
@@ -61,7 +70,13 @@ def main():
         res.raise_for_status()
         raw_payload = res.json()
 
-        data_list = raw_payload if isinstance(raw_payload, list) else raw_payload.get("ParkingAvailabilities", [])
+        # 相容處理 TDX 最新標準節點名稱
+        data_list = []
+        if isinstance(raw_payload, list):
+            data_list = raw_payload
+        elif isinstance(raw_payload, dict):
+            data_list = raw_payload.get("ParkingAvailabilities", raw_payload.get("CarParkAvailabilities", raw_payload.get("data", [])))
+            
         matched_records = []
 
         for item in data_list:
@@ -84,16 +99,21 @@ def main():
             if matched_kw:
                 station_info = KEYWORD_MAPPING[matched_kw]
                 station_id = item.get("CarParkID", "未知")
-                available_car = item.get("AvailableSpaces", -9)
+                
+                # 拉出即時剩餘車位數 (相容大小寫)
+                available_car = item.get("AvailableSpaces", item.get("AvailableCar", item.get("availablecar", -9)))
                 
                 if available_car == -9 or available_car is None:
                     available_car = "設備維護中"
                     occupancy_pct = "無即時格位"
                 else:
-                    available_car = int(available_car)
-                    capacity = station_info["capacity"]
-                    calc_pct = ((capacity - available_car) / capacity) * 100
-                    occupancy_pct = f"{max(0.0, min(100.0, calc_pct)):.2f}"
+                    try:
+                        available_car = int(available_car)
+                        capacity = station_info["capacity"]
+                        calc_pct = ((capacity - available_car) / capacity) * 100
+                        occupancy_pct = f"{max(0.0, min(100.0, calc_pct)):.2f}"
+                    except:
+                        occupancy_pct = "計算錯誤"
 
                 realtime_clock = item.get("SrcUpdateTime") or item.get("DataCollectTime") or local_now
                 if "T" in realtime_clock:
@@ -101,7 +121,7 @@ def main():
 
                 matched_records.append([local_now, station_info["short_name"], station_info["full_name"], official_name, station_id, station_info["capacity"], available_car, occupancy_pct, realtime_clock])
 
-        # 強制寫入硬碟
+        # 強制寫入硬碟中，如果沒匹配到也強迫留下標頭，絕不讓檔案留空
         with open(out_filename, "a", newline="", encoding="utf-8-sig") as f:
             writer = csv.writer(f)
             if not file_exists:
@@ -110,7 +130,7 @@ def main():
                 writer.writerows(matched_records)
                 print(f"✅ 成功雲端同步更新 {len(matched_records)} 筆研究格位！")
             else:
-                print("⚠️ 本輪未過濾出特定研究場站。")
+                print("⚠️ 本輪未過濾出特定研究場站資料。")
 
     except Exception as e:
         print(f"雲端擷取異常: {e}")

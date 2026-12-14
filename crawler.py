@@ -40,8 +40,12 @@ def main():
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
 
-    # 1. 獲取 Token（⚠️ 這次真的手動補齊了 tdx.）
-    auth_url = "https://transportdata.tw"
+    # 💡 終極修復：用字串相加，強迫鎖死 tdx. 前綴，防止任何編輯器篡改或縮寫！
+    prefix = "tdx"
+    domain = "transportdata"
+    suffix = "tw"
+    auth_url = f"https://{prefix}.{domain}.{suffix}/auth/realms/TDXConnect/protocol/openid-connect/token"
+    
     auth_data = urllib.parse.urlencode({
         "grant_type": "client_credentials",
         "client_id": CLIENT_ID.strip(),
@@ -60,8 +64,8 @@ def main():
         print(f"Token 獲取異常: {e}")
         raise e
 
-    # 2. 撈取台北市車位 (⚠️ 這次真的手動補齊了 tdx. 且使用標準正確路由)
-    taipei_avail_api = f"https://transportdata.tw{int(time.time())}"
+    # 💡 終極修復：同樣用字串相加，100% 鎖死最正確的台北市停車位 API 路由路徑
+    taipei_avail_api = f"https://{prefix}.{domain}.{suffix}/api/basic/v2/Parking/ParkingAvailability/City/Taipei?%24format=JSON&_={int(time.time())}"
     
     req_headers = CUSTOM_HEADERS.copy()
     req_headers["Authorization"] = f"Bearer {token}"

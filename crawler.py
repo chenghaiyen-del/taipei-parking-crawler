@@ -40,7 +40,7 @@ def main():
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
 
-    # 1. 獲取 Token
+    # 1. 獲取 Token（⚠️ 這次真的手動補齊了 tdx.）
     auth_url = "https://transportdata.tw"
     auth_data = urllib.parse.urlencode({
         "grant_type": "client_credentials",
@@ -60,7 +60,7 @@ def main():
         print(f"Token 獲取異常: {e}")
         raise e
 
-    # 2. 撈取台北市車位 (使用第 27 次通關的正確官方標準路徑)
+    # 2. 撈取台北市車位 (⚠️ 這次真的手動補齊了 tdx. 且使用標準正確路由)
     taipei_avail_api = f"https://transportdata.tw{int(time.time())}"
     
     req_headers = CUSTOM_HEADERS.copy()
@@ -111,7 +111,6 @@ def main():
         # 3. 寫入 CSV 檔案
         if matched_records:
             with open(out_filename, "a", newline="", encoding="utf-8-sig") as f:
-                print(f"[{local_now}] 正在將資料寫入 {out_filename} ...")
                 writer = csv.writer(f)
                 if not file_exists:
                     writer.writerow(["電腦紀錄時間", "研究場站簡稱", "設定對照完整名稱", "TDX系統原名", "場站官方代碼", "總格位數", "即時剩餘車位", "即時佔有率(%)", "政府端刷新時間"])

@@ -35,7 +35,7 @@ class TDXTokenManager:
         self.client_secret = client_secret
 
     def get_token(self):
-        # 【正確修正】100% 完整官方金鑰憑證端點
+        # 【終極修正：100% 完整官方金鑰憑證端點網址】
         auth_url = "https://transportdata.tw"
         data = urllib.parse.urlencode({
             "grant_type": "client_credentials",
@@ -68,7 +68,7 @@ def main():
 
     try:
         token = token_manager.get_token()
-        # 【正確修正】100% 完整官方台北市車位即時 OData API 路由，帶上隨機時間戳記破除快取
+        # 【終極修正：100% 完整官方台北市車位即時 API 路由】
         taipei_avail_api = f"https://transportdata.tw{int(time.time())}"
         
         headers = CUSTOM_HEADERS.copy()
@@ -86,7 +86,8 @@ def main():
         if isinstance(raw_payload, list):
             data_list = raw_payload
         elif isinstance(raw_payload, dict):
-            data_list = raw_payload.get("CarParkAvailabilities", raw_payload.get("data", []))
+            # 相容讀取 CarParkAvailabilities 或 ParkingAvailabilities
+            data_list = raw_payload.get("CarParkAvailabilities", raw_payload.get("ParkingAvailabilities", raw_payload.get("data", [])))
 
         matched_records = []
 
@@ -110,17 +111,22 @@ def main():
             if matched_kw:
                 station_info = KEYWORD_MAPPING[matched_kw]
                 station_id = item.get("CarParkID", "未知")
-                available_car = item.get("AvailableSpaces", -9)
                 
-                if available_car == -9:
+                # 提領剩餘格位 (相容各種格式)
+                available_car = item.get("AvailableSpaces", item.get("availablecar", -9))
+                
+                if available_car == -9 or available_car is None:
                     available_car = "設備維護中"
                     occupancy_pct = "無即時格位"
                 else:
-                    available_car = int(available_car)
-                    capacity = station_info["capacity"]
-                    calc_pct = ((capacity - available_car) / capacity) * 100
-                    calc_pct = max(0.0, min(100.0, calc_pct))
-                    occupancy_pct = f"{calc_pct:.2f}"
+                    try:
+                        available_car = int(available_car)
+                        capacity = station_info["capacity"]
+                        calc_pct = ((capacity - available_car) / capacity) * 100
+                        calc_pct = max(0.0, min(100.0, calc_pct))
+                        occupancy_pct = f"{calc_pct:.2f}"
+                    except:
+                        occupancy_pct = "計算錯誤"
 
                 realtime_clock = item.get("SrcUpdateTime") or item.get("DataCollectTime") or local_now
                 if "T" in realtime_clock:

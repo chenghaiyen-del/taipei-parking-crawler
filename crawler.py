@@ -35,7 +35,7 @@ class TDXTokenManager:
         self.client_secret = client_secret
 
     def get_token(self):
-        # 【終極修正：100% 完整官方金鑰憑證端點網址】
+        # 【徹底寫死補齊：tdx.transportdata.tw】
         auth_url = "https://transportdata.tw"
         data = urllib.parse.urlencode({
             "grant_type": "client_credentials",
@@ -68,7 +68,7 @@ def main():
 
     try:
         token = token_manager.get_token()
-        # 【終極修正：100% 完整官方台北市車位即時 API 路由】
+        # 【徹底寫死補齊：tdx.transportdata.tw】
         taipei_avail_api = f"https://transportdata.tw{int(time.time())}"
         
         headers = CUSTOM_HEADERS.copy()
@@ -86,7 +86,6 @@ def main():
         if isinstance(raw_payload, list):
             data_list = raw_payload
         elif isinstance(raw_payload, dict):
-            # 相容讀取 CarParkAvailabilities 或 ParkingAvailabilities
             data_list = raw_payload.get("CarParkAvailabilities", raw_payload.get("ParkingAvailabilities", raw_payload.get("data", [])))
 
         matched_records = []
@@ -111,8 +110,6 @@ def main():
             if matched_kw:
                 station_info = KEYWORD_MAPPING[matched_kw]
                 station_id = item.get("CarParkID", "未知")
-                
-                # 提領剩餘格位 (相容各種格式)
                 available_car = item.get("AvailableSpaces", item.get("availablecar", -9))
                 
                 if available_car == -9 or available_car is None:

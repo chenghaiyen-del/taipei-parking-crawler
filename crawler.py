@@ -2,14 +2,10 @@
 # -*- coding: utf-8 -*-
 import csv
 import datetime
-import json
 import os
 import time
-import urllib.request
-import urllib.error
-import ssl
+import requests
 
-# 從 GitHub Secrets 保險箱中安全讀取你的 TDX 金鑰
 CLIENT_ID = os.environ.get("TDX_CLIENT_ID")
 CLIENT_SECRET = os.environ.get("TDX_CLIENT_SECRET")
 
@@ -24,9 +20,7 @@ KEYWORD_MAPPING = {
 CUSTOM_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Accept": "application/json",
-    "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
-    "Cache-Control": "no-cache",
-    "Pragma": "no-cache"
+    "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7"
 }
 
 class TDXTokenManager:
@@ -35,25 +29,16 @@ class TDXTokenManager:
         self.client_secret = client_secret
 
     def get_token(self):
-        # 【徹底寫死補齊：tdx.transportdata.tw】
+        # 【100% 完整填滿寫死：補齊 tdx. 憑證網址】
         auth_url = "https://transportdata.tw"
-        data = urllib.parse.urlencode({
+        payload = {
             "grant_type": "client_credentials",
             "client_id": self.client_id,
-            "client_secret": self.client_secret,
-        }).encode("utf-8")
-        
-        headers = CUSTOM_HEADERS.copy()
-        headers["Content-Type"] = "application/x-www-form-urlencoded"
-        
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        
-        req = urllib.request.Request(auth_url, data=data, headers=headers)
-        with urllib.request.urlopen(req, context=ctx, timeout=20) as response:
-            res_data = json.loads(response.read().decode("utf-8"))
-            return res_data.get("access_token")
+            "client_secret": self.client_secret
+        }
+        res = requests.post(auth_url, data=payload, headers=CUSTOM_HEADERS, timeout=15)
+        res.raise_for_status()
+        return res.json().get("access_token")
 
 def main():
     if not CLIENT_ID or not CLIENT_SECRET:
@@ -62,32 +47,21 @@ def main():
 
     out_filename = "taipei_parking_history_database.csv"
     file_exists = os.path.exists(out_filename)
-
-    token_manager = TDXTokenManager(CLIENT_ID, CLIENT_SECRET)
     local_now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     try:
-        token = token_manager.get_token()
-        # 【徹底寫死補齊：tdx.transportdata.tw】
-        taipei_avail_api = f"https://transportdata.tw{int(time.time())}"
+        token = TDXTokenManager(CLIENT_ID, CLIENT_SECRET).get_token()
         
-        headers = CUSTOM_HEADERS.copy()
-        headers["Authorization"] = f"Bearer {token}"
+        # 【100% 完整填滿寫死：補齊 tdx. 車位 API 路由】
+        taipei_avail_api = "https://transportdata.tw"
+        req_headers = CUSTOM_HEADERS.copy()
+        req_headers["Authorization"] = f"Bearer {token}"
         
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        
-        req = urllib.request.Request(taipei_avail_api, headers=headers)
-        with urllib.request.urlopen(req, context=ctx, timeout=25) as resp:
-            raw_payload = json.loads(resp.read().decode("utf-8"))
+        res = requests.get(taipei_avail_api, headers=req_headers, params={"$format": "JSON", "_": int(time.time())}, timeout=20)
+        res.raise_for_status()
+        raw_payload = res.json()
 
-        data_list = []
-        if isinstance(raw_payload, list):
-            data_list = raw_payload
-        elif isinstance(raw_payload, dict):
-            data_list = raw_payload.get("CarParkAvailabilities", raw_payload.get("ParkingAvailabilities", raw_payload.get("data", [])))
-
+        data_list = raw_payload if isinstance(raw_payload, list) else raw_payload.get("CarParkAvailabilities", raw_payload.get("data", []))
         matched_records = []
 
         for item in data_list:
@@ -110,20 +84,16 @@ def main():
             if matched_kw:
                 station_info = KEYWORD_MAPPING[matched_kw]
                 station_id = item.get("CarParkID", "未知")
-                available_car = item.get("AvailableSpaces", item.get("availablecar", -9))
+                available_car = item.get("AvailableSpaces", -9)
                 
                 if available_car == -9 or available_car is None:
                     available_car = "設備維護中"
                     occupancy_pct = "無即時格位"
                 else:
-                    try:
-                        available_car = int(available_car)
-                        capacity = station_info["capacity"]
-                        calc_pct = ((capacity - available_car) / capacity) * 100
-                        calc_pct = max(0.0, min(100.0, calc_pct))
-                        occupancy_pct = f"{calc_pct:.2f}"
-                    except:
-                        occupancy_pct = "計算錯誤"
+                    available_car = int(available_car)
+                    capacity = station_info["capacity"]
+                    calc_pct = ((capacity - available_car) / capacity) * 100
+                    occupancy_pct = f"{max(0.0, min(100.0, calc_pct)):.2f}"
 
                 realtime_clock = item.get("SrcUpdateTime") or item.get("DataCollectTime") or local_now
                 if "T" in realtime_clock:
@@ -137,7 +107,7 @@ def main():
                 if not file_exists:
                     writer.writerow(["電腦紀錄時間", "研究場站簡稱", "設定對照完整名稱", "TDX系統原名", "場站官方代碼", "總格位數", "即時剩餘車位", "即時佔有率(%)", "政府端刷新時間"])
                 writer.writerows(matched_records)
-            print(f"[{local_now}] 雲端自動下載並更新 {len(matched_records)} 筆場站資料成功！")
+            print(f"[{local_now}] 雲端全自動下載更新 {len(matched_records)} 筆場站資料成功！")
         else:
             print(f"[{local_now}] 警告：未匹配到任何場站資料。")
 

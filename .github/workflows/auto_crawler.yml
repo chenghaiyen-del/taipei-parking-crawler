@@ -1,1 +1,35 @@
+name: Taipei Parking Auto Downloader
 
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+jobs:
+  run-crawler:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: 1. 複製雲端程式碼
+      uses: actions/checkout@v3
+
+    - name: 2. 初始化 Python 環境
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+
+    - name: 3. 執行全自動下載更新
+      env:
+        TDX_CLIENT_ID: ${{ secrets.TDX_CLIENT_ID }}
+        TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
+      run: python crawler.py
+
+    - name: 4. 自動將更新完的 CSV 數據儲存同步
+      run: |
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action Bot"
+        git add taipei_parking_history_database.csv || true
+        git commit -m "自動下載更新：$(date '+%Y-%m-%d %H:%M:%S')" -a || true
+        git push

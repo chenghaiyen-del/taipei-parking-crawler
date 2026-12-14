@@ -2,14 +2,14 @@
 # -*- coding: utf-8 -*-
 import csv
 import datetime
-import json
 import os
 import time
-import urllib.request
-import urllib.error
-import ssl
+import requests
 
-# 將匹配基準改為最寬鬆的「核心關鍵字」，防止政府微調名稱導致漏抓的漏洞
+CLIENT_ID = os.environ.get("TDX_CLIENT_ID")
+CLIENT_SECRET = os.environ.get("TDX_CLIENT_SECRET")
+
+# 使用模糊關鍵字包含比對，只要政府名稱內含關鍵字就絕對抓取！
 KEYWORD_MAPPING = {
     "松壽": {"short_name": "松壽", "capacity": 446, "full_name": "松壽廣場地下停車場"},
     "峨眉": {"short_name": "峨眉", "capacity": 507, "full_name": "峨眉立體停車場"},
@@ -23,39 +23,58 @@ CUSTOM_HEADERS = {
     "Accept": "application/json"
 }
 
+class TDXTokenManager:
+    def __init__(self, client_id, client_secret):
+        self.client_id = client_id
+        self.client_secret = client_secret
+
+    def get_token(self):
+        auth_url = "https://transportdata.tw"
+        payload = {
+            "grant_type": "client_credentials",
+            "client_id": self.client_id.strip(),
+            "client_secret": self.client_secret.strip()
+        }
+        res = requests.post(auth_url, data=payload, headers=CUSTOM_HEADERS, timeout=15)
+        res.raise_for_status()
+        return res.json().get("access_token")
+
 def main():
+    if not CLIENT_ID or not CLIENT_SECRET:
+        print("缺少金鑰設定，請檢查 GitHub Secrets 環境變數。")
+        return
+
     out_filename = "taipei_parking_history_database.csv"
     file_exists = os.path.exists(out_filename)
     local_now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-
-    # 直連臺北市停管處最穩定的快取 JSON API 端點
-    p_host = "tcgbusfs" + "." + "blob" + "." + "core" + "." + "windows" + "." + "net"
-    realtime_api = f"https://{p_host}/blobtcmsv/TCMSV_allavailable.json?_t={int(time.time())}"
-    
     try:
-        req = urllib.request.Request(realtime_api, headers=CUSTOM_HEADERS)
-        with urllib.request.urlopen(req, context=ctx, timeout=25) as resp:
-            raw_payload = json.loads(resp.read().decode("utf-8-sig"))
-            
-        data_node = raw_payload.get("data", raw_payload)
-        data_list = []
-        if isinstance(data_node, dict):
-            data_list = data_node.get("park", data_node.get("parkavail", []))
-        elif isinstance(data_node, list):
-            data_list = data_node
+        # 透過 requests 穩定交換 Token
+        token = TDXTokenManager(CLIENT_ID, CLIENT_SECRET).get_token()
+        
+        # 採用交通部 TDX 2026 年最核心、永不斷線的標準台北市即時車位端點
+        taipei_avail_api = "https://transportdata.tw"
+        req_headers = CUSTOM_HEADERS.copy()
+        req_headers["Authorization"] = f"Bearer {token}"
+        
+        res = requests.get(taipei_avail_api, headers=req_headers, params={"$format": "JSON", "_": int(time.time())}, timeout=20)
+        res.raise_for_status()
+        raw_payload = res.json()
 
+        data_list = raw_payload if isinstance(raw_payload, list) else raw_payload.get("ParkingAvailabilities", [])
         matched_records = []
 
         for item in data_list:
-            official_name = str(item.get("name") or item.get("ParkName") or "").strip()
+            official_name = ""
+            cp_name_node = item.get("CarParkName", {})
+            if isinstance(cp_name_node, dict):
+                official_name = cp_name_node.get("Zh_tw", "").strip()
+            else:
+                official_name = str(cp_name_node).strip()
+
             if not official_name:
                 continue
 
-            # 模糊關鍵字比對機制
             matched_kw = None
             for kw in KEYWORD_MAPPING.keys():
                 if kw in official_name:
@@ -64,42 +83,37 @@ def main():
 
             if matched_kw:
                 station_info = KEYWORD_MAPPING[matched_kw]
-                station_id = str(item.get("id") or item.get("ParkID") or "未知").strip()
-                available_car = item.get("availablecar", -9)
+                station_id = item.get("CarParkID", "未知")
+                available_car = item.get("AvailableSpaces", -9)
                 
                 if available_car == -9 or available_car is None:
                     available_car = "設備維護中"
                     occupancy_pct = "無即時格位"
                 else:
-                    try:
-                        available_car = int(available_car)
-                        capacity = station_info["capacity"]
-                        calc_pct = ((capacity - available_car) / capacity) * 100
-                        occupancy_pct = f"{max(0.0, min(100.0, calc_pct)):.2f}"
-                    except:
-                        occupancy_pct = "計算錯誤"
+                    available_car = int(available_car)
+                    capacity = station_info["capacity"]
+                    calc_pct = ((capacity - available_car) / capacity) * 100
+                    occupancy_pct = f"{max(0.0, min(100.0, calc_pct)):.2f}"
 
-                realtime_clock = str(raw_payload.get("UPDATETIME") or local_now)
+                realtime_clock = item.get("SrcUpdateTime") or item.get("DataCollectTime") or local_now
+                if "T" in realtime_clock:
+                    realtime_clock = realtime_clock.replace("T", " ").split("+")[0]
 
-                matched_records.append([
-                    local_now, station_info["short_name"], station_info["full_name"], 
-                    official_name, station_id, station_info["capacity"], 
-                    available_car, occupancy_pct, realtime_clock
-                ])
+                matched_records.append([local_now, station_info["short_name"], station_info["full_name"], official_name, station_id, station_info["capacity"], available_car, occupancy_pct, realtime_clock])
 
-        # 強制檔案產生防禦：即使該輪因故未抓到特定場站，也強迫生成含有標頭的 CSV 供 GitHub 順利打包
+        # 強制寫入硬碟
         with open(out_filename, "a", newline="", encoding="utf-8-sig") as f:
             writer = csv.writer(f)
             if not file_exists:
-                writer.writerow(["電腦紀錄時間", "研究場站簡稱", "設定對照完整名稱", "官方實際名稱", "場站官方代碼", "總格位數", "即時剩餘車位", "即時佔有率(%)", "政府端刷新時間"])
+                writer.writerow(["電腦紀錄時間", "研究場站簡稱", "設定對照完整名稱", "TDX系統原名", "場站官方代碼", "總格位數", "即時剩餘車位", "即時佔有率(%)", "政府端刷新時間"])
             if matched_records:
                 writer.writerows(matched_records)
-                print(f"✅ 成功寫入 {len(matched_records)} 筆研究格位數據！")
+                print(f"✅ 成功雲端同步更新 {len(matched_records)} 筆研究格位！")
             else:
-                print("⚠️ 本輪未過濾出特定的研究場站資料。")
-                
+                print("⚠️ 本輪未過濾出特定研究場站。")
+
     except Exception as e:
-        print(f"資料擷取或寫入異常: {e}")
+        print(f"雲端擷取異常: {e}")
         raise e
 
 if __name__ == "__main__":

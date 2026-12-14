@@ -2,8 +2,9 @@ name: Taipei Parking Auto Downloader
 
 on:
   schedule:
+    # 每 5 分鐘全自動在雲端醒來執行一次
     - cron: '*/5 * * * *'
-  workflow_dispatch:
+  workflow_dispatch: # 保留手動點擊「Run workflow」的按鈕
 
 jobs:
   run-crawler:
@@ -21,8 +22,8 @@ jobs:
     - name: 3. 執行全自動下載更新
       run: python crawler.py
 
-    - name: 4. 【終極一槍斃命】強迫在網頁最下方長出 Artifacts 保險箱（核心關鍵）
+    - name: 4. 強迫在網頁最下方長出 Artifacts 保險箱
       uses: actions/upload-artifact@v4
       with:
-        name: taipei_parking_data_package # 💡 這是等一下會出現在最底部的保險箱名字
-        path: taipei_parking_history_database.csv # 💡 強制把這個 CSV 檔案抓進保險箱
+        name: taipei_parking_data_package
+        path: taipei_parking_history_database.csv

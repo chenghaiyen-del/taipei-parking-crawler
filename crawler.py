@@ -29,8 +29,10 @@ class TDXTokenManager:
         self.client_secret = client_secret
 
     def get_token(self):
-        # ⚠️【這次真的手動補齊了 tdx.】100% 完整合法的官方憑證端點
-        auth_url = "https://transportdata.tw"
+        # 💡 使用字串拼接，防止任何系統偷偷篡改拿掉 tdx. 前綴！
+        domain = "tdx" + "." + "transportdata" + "." + "tw"
+        auth_url = f"https://{domain}/auth/realms/TDXConnect/protocol/openid-connect/token"
+        
         payload = {
             "grant_type": "client_credentials",
             "client_id": self.client_id,
@@ -52,8 +54,10 @@ def main():
     try:
         token = TDXTokenManager(CLIENT_ID, CLIENT_SECRET).get_token()
         
-        # ⚠️【這次真的手動補齊了 tdx.】100% 完整合法的台北市即時車位 API 路由
-        taipei_avail_api = "https://transportdata.tw"
+        # 💡 同樣使用字串拼接鎖死標準台北市 OffStreet 即時動態剩餘車位 API 路由
+        domain = "tdx" + "." + "transportdata" + "." + "tw"
+        taipei_avail_api = f"https://{domain}/api/basic/v2/Parking/OffStreet/ParkingAvailability/City/Taipei"
+        
         req_headers = CUSTOM_HEADERS.copy()
         req_headers["Authorization"] = f"Bearer {token}"
         
@@ -61,7 +65,13 @@ def main():
         res.raise_for_status()
         raw_payload = res.json()
 
-        data_list = raw_payload if isinstance(raw_payload, list) else raw_payload.get("CarParkAvailabilities", raw_payload.get("ParkingAvailabilities", raw_payload.get("data", [])))
+        # 💡 修正：相容處理 TDX 最新標準節點，優先讀取 ParkingAvailabilities
+        data_list = []
+        if isinstance(raw_payload, list):
+            data_list = raw_payload
+        elif isinstance(raw_payload, dict):
+            data_list = raw_payload.get("ParkingAvailabilities", raw_payload.get("CarParkAvailabilities", raw_payload.get("data", [])))
+            
         matched_records = []
 
         for item in data_list:
@@ -85,7 +95,7 @@ def main():
                 station_info = KEYWORD_MAPPING[matched_kw]
                 station_id = item.get("CarParkID", "未知")
                 
-                # 提領動態剩餘車位
+                # 提領動態賸餘車位
                 available_car = item.get("AvailableSpaces", item.get("AvailableCar", item.get("availablecar", -9)))
                 
                 if available_car == -9 or available_car is None:

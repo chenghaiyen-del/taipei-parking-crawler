@@ -13,20 +13,23 @@ jobs:
 
     steps:
     - name: 1. 複製雲端程式碼
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
 
     - name: 2. 初始化 Python 環境
-      uses: actions/setup-python@v4
+      uses: actions/setup-python@v5
       with:
         python-version: '3.10'
 
-    - name: 3. 執行全自動下載更新
+    - name: 3. 安裝 requests 連線套件
+      run: pip install requests
+
+    - name: 4. 執行全自動下載更新
       env:
         TDX_CLIENT_ID: ${{ secrets.TDX_CLIENT_ID }}
         TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
       run: python crawler.py
 
-    - name: 4. 自動將更新完的 CSV 數據儲存同步
+    - name: 5. 自動將更新完的 CSV 數據儲存同步
       run: |
         git config --local user.email "action@github.com"
         git config --local user.name "GitHub Action Bot"

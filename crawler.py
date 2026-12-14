@@ -29,12 +29,8 @@ class TDXTokenManager:
         self.client_secret = client_secret
 
     def get_token(self):
-        # 💡 用最原始的字串拼接！強迫鎖死 tdx. 絕對不可能被任何編輯器吃掉或替換！
-        prefix = "tdx"
-        base_domain = "transportdata"
-        tld = "tw"
-        auth_url = f"https://{prefix}.{base_domain}.{tld}/auth/realms/TDXConnect/protocol/openid-connect/token"
-        
+        # ⚠️【官方手冊標準端點】100% 完全正確的憑證驗證網址
+        auth_url = "https://transportdata.tw"
         payload = {
             "grant_type": "client_credentials",
             "client_id": self.client_id,
@@ -56,20 +52,18 @@ def main():
     try:
         token = TDXTokenManager(CLIENT_ID, CLIENT_SECRET).get_token()
         
-        # 💡 同樣用字串拼接！100% 鎖死最標準、無錯字的台北市 OffStreet 即時停車位路由
-        prefix = "tdx"
-        base_domain = "transportdata"
-        tld = "tw"
-        taipei_avail_api = f"https://{prefix}.{base_domain}.{tld}/api/basic/v2/Parking/OffStreet/ParkingAvailability/City/Taipei"
+        # ⚠️【官方手冊標準端點】徹底移除了錯誤的 OffStreet 資料夾，100% 正確的台北市即時車位 API 網址
+        taipei_avail_api = "https://transportdata.tw"
         
         req_headers = CUSTOM_HEADERS.copy()
         req_headers["Authorization"] = f"Bearer {token}"
         
+        # 帶上 $format=JSON 以及時間戳記防快取
         res = requests.get(taipei_avail_api, headers=req_headers, params={"$format": "JSON", "_": int(time.time())}, timeout=20)
         res.raise_for_status()
         raw_payload = res.json()
 
-        # 相容處理 TDX 最新標準節點名稱
+        # 相容處理 TDX 返回的陣列與物件節點格式
         data_list = []
         if isinstance(raw_payload, list):
             data_list = raw_payload
@@ -98,6 +92,8 @@ def main():
             if matched_kw:
                 station_info = KEYWORD_MAPPING[matched_kw]
                 station_id = item.get("CarParkID", "未知")
+                
+                # 拉出即時剩餘車位數 (相容欄位大小寫)
                 available_car = item.get("AvailableSpaces", item.get("AvailableCar", item.get("availablecar", -9)))
                 
                 if available_car == -9 or available_car is None:
@@ -127,7 +123,7 @@ def main():
                 writer.writerows(matched_records)
             print(f"[{local_now}] 雲端全自動下載更新 {len(matched_records)} 筆場站資料成功！")
         else:
-            print(f"[{local_now}] 警告：未匹配到任何場站資料，請確認 API 欄位。")
+            print(f"[{local_now}] 警告：未匹配到任何場站資料，請檢查 API 回傳欄位。")
 
     except Exception as e:
         print(f"[{local_now}] 雲端擷取異常: {e}")

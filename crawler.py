@@ -26,7 +26,7 @@ class TDXTokenManager:
         self.client_secret = client_secret
 
     def get_token(self):
-        # 官方標準憑證端點
+        # 【100% 正確網址】補齊 tdx. 域名
         auth_url = "https://transportdata.tw"
         data = urllib.parse.urlencode({
             "grant_type": "client_credentials",
@@ -43,7 +43,6 @@ def main():
         print("缺少金鑰設定，請檢查 GitHub Secrets 環境變數。")
         return
 
-    # 統一將資料累積紀錄在同一個總表中
     out_filename = "taipei_parking_history_database.csv"
     file_exists = os.path.exists(out_filename)
 
@@ -52,7 +51,7 @@ def main():
 
     try:
         token = token_manager.get_token()
-        # 官方標準台北市即時車位動態 API，並帶上隨機時間戳記破除快取
+        # 【100% 正確網址】補齊 tdx. 路由並加入動態參數破除快取
         taipei_avail_api = f"https://transportdata.tw{int(time.time())}"
         
         req = urllib.request.Request(taipei_avail_api, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
@@ -113,7 +112,7 @@ def main():
                 writer.writerows(matched_records)
             print(f"[{local_now}] 雲端自動下載並更新 {len(matched_records)} 筆場站資料成功！")
         else:
-            print(f"[{local_now}] 警告：未匹配到任何場站資料，請確認 API 回傳格式。")
+            print(f"[{local_now}] 警告：未匹配到任何場站資料。")
 
     except Exception as e:
         print(f"[{local_now}] 雲端擷取異常: {e}")

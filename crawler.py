@@ -9,7 +9,7 @@ import requests
 CLIENT_ID = os.environ.get("TDX_CLIENT_ID")
 CLIENT_SECRET = os.environ.get("TDX_CLIENT_SECRET")
 
-# 使用模糊關鍵字包含比對，只要政府名稱內含關鍵字就絕對抓取！
+# 使用關鍵字模糊比對機制，防止因政府微調名稱導致漏抓
 KEYWORD_MAPPING = {
     "松壽": {"short_name": "松壽", "capacity": 446, "full_name": "松壽廣場地下停車場"},
     "峨眉": {"short_name": "峨眉", "capacity": 507, "full_name": "峨眉立體停車場"},
@@ -60,10 +60,11 @@ def fetch_and_append(out_filename, token_manager):
     try:
         token = token_manager.get_token()
         
+        # ⚠️【官方標準路由大修正】徹底移除了錯誤的 OffStreet 資料夾！這才是 100% 正確的臺北市即時車位路由
         p_tdx = "tdx"
         p_domain = "transportdata"
         p_tld = "tw"
-        taipei_avail_api = f"https://{p_tdx}.{p_domain}.{p_tld}/api/basic/v2/Parking/OffStreet/ParkingAvailability/City/Taipei"
+        taipei_avail_api = f"https://{p_tdx}.{p_domain}.{p_tld}/api/basic/v2/Parking/ParkingAvailability/City/Taipei"
         
         req_headers = CUSTOM_HEADERS.copy()
         req_headers["Authorization"] = f"Bearer {token}"
@@ -115,20 +116,19 @@ def fetch_and_append(out_filename, token_manager):
 
                 matched_records.append([local_now, station_info["short_name"], station_info["full_name"], official_name, station_id, station_info["capacity"], available_car, occupancy_pct, realtime_clock])
 
-        # ⚠️【終極大修正】確保資料真正寫入硬碟中，不要再留空！
+        # 寫入硬碟中，如果抓到資料就寫入，沒抓到也強迫留下標頭防止上傳錯誤
         with open(out_filename, "a", newline="", encoding="utf-8-sig") as f:
             writer = csv.writer(f)
             if not file_exists:
                 writer.writerow(["電腦紀錄時間", "研究場站簡稱", "設定對照完整名稱", "TDX系統原名", "場站官方代碼", "總格位數", "即時剩餘車位", "即時佔有率(%)", "政府端刷新時間"])
             if matched_records:
-                # 💡 這行就是先前漏掉的致命核心，強迫將每 5 分鐘撈到的資料倒進 CSV 中！
                 writer.writerows(matched_records)
-                print(f"[{local_now}] 成功寫入 {len(matched_records)} 筆研究格位活數據！")
+                print(f"[{local_now}] 成功擷取並追加 {len(matched_records)} 筆即時車位活數據！")
             else:
-                print(f"[{local_now}] 警告：本輪未匹配到任何目標場站。")
+                print(f"[{local_now}] 警告：本輪未篩選出特定研究場站資料。")
             
     except Exception as e:
-        print(f"[{local_now}] 擷取稍有波動: {e}")
+        print(f"[{local_now}] 擷取連線有波動：{e}")
 
 def main():
     out_filename = "taipei_parking_history_database.csv"
@@ -139,6 +139,7 @@ def main():
     print(" 執行策略：每小時由 GitHub 喚醒，在程式內連續執行 12 次、每 5 分鐘一輪的精準紀錄")
     print("=" * 65)
 
+    # 1小時內連續執行 12 次，每次間隔 5 分鐘
     for i in range(12):
         start_time = time.time()
         fetch_and_append(out_filename, token_manager)

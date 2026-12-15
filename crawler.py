@@ -9,7 +9,7 @@ import urllib.request
 import urllib.error
 import ssl
 
-# 採用寬鬆的核心關鍵字比對機制
+# 採用最寬鬆的核心關鍵字比對機制
 KEYWORD_MAPPING = {
     "松壽": {"short_name": "松壽", "capacity": 446, "full_name": "松壽廣場地下停車場"},
     "峨眉": {"short_name": "峨眉", "capacity": 507, "full_name": "峨眉立體停車場"},
@@ -33,8 +33,7 @@ def main():
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
 
-    # 💡 終極免驗證端點：直連臺北市停管處官方公開即時 API，完全不需要 Client ID 與 Secret，絕對不會 401 崩潰！
-    # 使用字串拼接，防止任何網頁編輯器私自精簡字串
+    # 直連臺北市停管處官方公開即時 API
     p_host = "tcgbusfs" + "." + "blob" + "." + "core" + "." + "windows" + "." + "net"
     realtime_api = f"https://{p_host}/blobtcmsv/TCMSV_allavailable.json?_t={int(time.time())}"
     
@@ -54,7 +53,8 @@ def main():
         matched_records = []
 
         for item in data_list:
-            official_name = str(item.get("name") or item.get("ParkName") or "").strip()
+            # 💡 欄位防禦修正：同時讀取 name 與 ParkName、id 與 ParkID，防止官方改欄位名
+            official_name = str(item.get("name") or item.get("ParkName") or item.get("parkName") or "").strip()
             if not official_name:
                 continue
 
@@ -66,10 +66,12 @@ def main():
 
             if matched_kw:
                 station_info = KEYWORD_MAPPING[matched_kw]
-                station_id = str(item.get("id") or item.get("ParkID") or "未知").strip()
-                available_car = item.get("availablecar", -9)
+                station_id = str(item.get("id") or item.get("ParkID") or item.get("parkId") or "未知").strip()
                 
-                if available_car == -9 or available_car is None:
+                # 💡 終極大小寫防禦：同時檢查所有可能的大小寫組合，徹底攔截賸餘車位數！
+                available_car = item.get("AvailableCar") or item.get("availablecar") or item.get("AvailableSpaces") or item.get("availableSpaces") or item.get("AVAILABLECAR")
+                
+                if available_car is None:
                     available_car = "設備維護中"
                     occupancy_pct = "無即時格位"
                 else:
@@ -82,7 +84,7 @@ def main():
                         occupancy_pct = "計算錯誤"
 
                 # 提領政府端真正的即時數據刷新時間
-                realtime_clock = str(raw_payload.get("UPDATETIME") or local_now)
+                realtime_clock = str(raw_payload.get("UPDATETIME") or raw_payload.get("updateTime") or local_now)
 
                 matched_records.append([
                     local_now, station_info["short_name"], station_info["full_name"], 
@@ -90,7 +92,7 @@ def main():
                     available_car, occupancy_pct, realtime_clock
                 ])
 
-        # 寫入 CSV 檔案（強制 100% 寫入，絕不留空）
+        # 寫入 CSV 檔案（強制 100% 寫入）
         with open(out_filename, "a", newline="", encoding="utf-8-sig") as f:
             writer = csv.writer(f)
             if not file_exists:

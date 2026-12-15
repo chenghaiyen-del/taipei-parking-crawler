@@ -5,6 +5,9 @@ on:
     - cron: '*/5 * * * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   run-crawler:
     runs-on: ubuntu-latest
@@ -27,7 +30,15 @@ jobs:
         TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
       run: python crawler.py
 
-    - name: 5. 強迫在網頁最下方長出 Artifacts 保險箱
+    - name: 5. 將更新後的 CSV 推回儲存庫累積
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        git add taipei_parking_history_database.csv
+        git commit -m "chore: update parking data" || echo "No changes to commit"
+        git push
+
+    - name: 6. 上傳 Artifacts 保險箱
       uses: actions/upload-artifact@v4
       with:
         name: taipei_parking_data_package

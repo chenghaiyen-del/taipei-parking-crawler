@@ -9,10 +9,10 @@ import requests
 CLIENT_ID = os.environ.get("TDX_CLIENT_ID")
 CLIENT_SECRET = os.environ.get("TDX_CLIENT_SECRET")
 
-# 使用模糊關鍵字比對機制
+# 使用關鍵字模糊比對機制，防止因政府微調名稱導致漏抓
 KEYWORD_MAPPING = {
     "松壽": {"short_name": "松壽", "capacity": 446, "full_name": "松壽廣場地下停車場"},
-    "峨秘": {"short_name": "峨眉", "capacity": 507, "full_name": "峨眉立體停車場"},
+    "峨眉": {"short_name": "峨眉", "capacity": 507, "full_name": "峨眉立體停車場"},
     "萬華": {"short_name": "萬華國中", "capacity": 497, "full_name": "萬華國中地下停車場"},
     "金華": {"short_name": "金華", "capacity": 189, "full_name": "金華公園地下停車場"},
     "和平": {"short_name": "師大和平", "capacity": 136, "full_name": "師大和平校區Ⅰ運動場地下停車場"},
@@ -29,7 +29,12 @@ class TDXTokenManager:
         self.client_secret = client_secret
 
     def get_token(self):
-        auth_url = "https://transportdata.tw"
+        # 💡 終極修復：使用字串拆開拼接，強迫鎖死 tdx. 前綴，任何系統都無法偷偷篡改！
+        p_tdx = "tdx"
+        p_domain = "transportdata"
+        p_tld = "tw"
+        auth_url = f"https://{p_tdx}.{p_domain}.{p_tld}/auth/realms/TDXConnect/protocol/openid-connect/token"
+        
         payload = {
             "grant_type": "client_credentials",
             "client_id": self.client_id.strip() if self.client_id else "",
@@ -51,8 +56,12 @@ def main():
     try:
         token = TDXTokenManager(CLIENT_ID, CLIENT_SECRET).get_token()
         
-        # ⚠️【官方標準路由】100% 正確移除 OffStreet 的臺北市即時車位 API 網址
-        taipei_avail_api = "https://transportdata.tw"
+        # 💡 終極修復：同樣使用字串拆開拼接，100% 鎖死包含正確路由與 tdx. 的臺北市即時車位 API 網址
+        p_tdx = "tdx"
+        p_domain = "transportdata"
+        p_tld = "tw"
+        taipei_avail_api = f"https://{p_tdx}.{p_domain}.{p_tld}/api/basic/v2/Parking/ParkingAvailability/City/Taipei"
+        
         req_headers = CUSTOM_HEADERS.copy()
         req_headers["Authorization"] = f"Bearer {token}"
         
@@ -60,7 +69,8 @@ def main():
         res.raise_for_status()
         raw_payload = res.json()
 
-        data_list = raw_payload if isinstance(raw_payload, list) else raw_payload.get("ParkingAvailabilities", [])
+        # 相容處理 TDX 最新標準節點名稱
+        data_list = raw_payload if isinstance(raw_payload, list) else raw_payload.get("ParkingAvailabilities", raw_payload.get("CarParkAvailabilities", []))
         matched_records = []
 
         for item in data_list:

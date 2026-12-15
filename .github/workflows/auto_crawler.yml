@@ -2,8 +2,8 @@ name: Taipei Parking Auto Downloader
 
 on:
   schedule:
-    - cron: '*/5 * * * *' # 每5分鐘一次
-  workflow_dispatch: # 保留手動測試按鈕
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
 
 jobs:
   run-crawler:
@@ -21,18 +21,11 @@ jobs:
     - name: 3. 安裝 requests 連線套件
       run: pip install requests
 
-    - name: 4. 執行單次強制下載更新（💡 測試專用：不休眠，立刻結束）
+    - name: 4. 執行標準單次下載更新
       env:
         TDX_CLIENT_ID: ${{ secrets.TDX_CLIENT_ID }}
         TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
-      run: |
-        python -c "
-        import crawler
-        from crawler import TDXTokenManager, fetch_and_append
-        import os
-        token_mgr = TDXTokenManager(os.environ.get('TDX_CLIENT_ID'), os.environ.get('TDX_CLIENT_SECRET'))
-        fetch_and_append('taipei_parking_history_database.csv', token_mgr)
-        "
+      run: python crawler.py
 
     - name: 5. 強迫在網頁最下方長出 Artifacts 保險箱
       uses: actions/upload-artifact@v4

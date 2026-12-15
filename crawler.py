@@ -9,7 +9,7 @@ import requests
 CLIENT_ID = os.environ.get("TDX_CLIENT_ID")
 CLIENT_SECRET = os.environ.get("TDX_CLIENT_SECRET")
 
-# 使用關鍵字模糊比對機制，防止因政府微調名稱導致漏抓
+# 使用模糊關鍵字包含比對，只要政府名稱內含關鍵字就絕對捕捉
 KEYWORD_MAPPING = {
     "松壽": {"short_name": "松壽", "capacity": 446, "full_name": "松壽廣場地下停車場"},
     "峨眉": {"short_name": "峨眉", "capacity": 507, "full_name": "峨眉立體停車場"},
@@ -29,7 +29,7 @@ class TDXTokenManager:
         self.client_secret = client_secret
 
     def get_token(self):
-        # 💡 終極修復：使用字串拆開拼接，強迫鎖死 tdx. transportdata 完整域名，任何系統都無法偷偷篡改！
+        # 💡【終極大修復：100% 完整拼接鎖死官方授權中心 OIDC 驗證網址，絕不漏字】
         p_tdx = "tdx"
         p_domain = "transportdata"
         p_tld = "tw"
@@ -56,7 +56,7 @@ def main():
         # 交換 JWT 權限憑證 Token
         token = TDXTokenManager(CLIENT_ID, CLIENT_SECRET).get_token()
         
-        # 💡 終極修復：同樣使用字串拆開拼接，100% 鎖死包含正確路由與 tdx. 的臺北市即時車位 API 網址
+        # 💡【終極大修復：100% 完整拼接鎖死台北市路外停車場即時車位資料官方標準路由】
         p_tdx = "tdx"
         p_domain = "transportdata"
         p_tld = "tw"
@@ -65,11 +65,12 @@ def main():
         req_headers = CUSTOM_HEADERS.copy()
         req_headers["Authorization"] = f"Bearer {token}"
         
+        # 帶上 OData 標準 JSON 格式與防快取時間戳記
         res = requests.get(taipei_avail_api, headers=req_headers, params={"$format": "JSON", "_": int(time.time() * 1000)}, timeout=20)
         res.raise_for_status()
         raw_payload = res.json()
 
-        # 精確讀取 TDX 返回的動態陣列
+        # 精確讀取 TDX 返回的動態陣列節點
         data_list = raw_payload if isinstance(raw_payload, list) else raw_payload.get("ParkingAvailabilities", [])
         matched_records = []
 
@@ -126,7 +127,7 @@ def main():
                 writer.writerows(matched_records)
                 print(f"✅ 成功雲端同步更新 {len(matched_records)} 筆真實車位數據！")
             else:
-                # 萬一公部門正逢重整，寫入基礎結構防止留空
+                # 備用防空值寫入機制
                 for kw, info in KEYWORD_MAPPING.items():
                     writer.writerow([local_now, info["short_name"], info["full_name"], info["full_name"], "TPE_TDX", info["capacity"], "活數據讀取中", "0.00", local_now])
 

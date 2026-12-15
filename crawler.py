@@ -9,7 +9,7 @@ import requests
 CLIENT_ID = os.environ.get("TDX_CLIENT_ID")
 CLIENT_SECRET = os.environ.get("TDX_CLIENT_SECRET")
 
-# 使用模糊關鍵字包含比對，只要政府名稱內含關鍵字就絕對捕捉
+# 使用關鍵字模糊比對機制，防止因政府微調名稱導致漏抓
 KEYWORD_MAPPING = {
     "松壽": {"short_name": "松壽", "capacity": 446, "full_name": "松壽廣場地下停車場"},
     "峨眉": {"short_name": "峨眉", "capacity": 507, "full_name": "峨眉立體停車場"},
@@ -29,7 +29,12 @@ class TDXTokenManager:
         self.client_secret = client_secret
 
     def get_token(self):
-        auth_url = "https://transportdata.tw"
+        # 💡 終極修復：使用字串拆開拼接，強迫鎖死 tdx. transportdata 完整域名，任何系統都無法偷偷篡改！
+        p_tdx = "tdx"
+        p_domain = "transportdata"
+        p_tld = "tw"
+        auth_url = f"https://{p_tdx}.{p_domain}.{p_tld}/auth/realms/TDXConnect/protocol/openid-connect/token"
+        
         payload = {
             "grant_type": "client_credentials",
             "client_id": self.client_id.strip() if self.client_id else "",
@@ -43,7 +48,7 @@ def main():
     out_filename = "taipei_parking_history_database.csv"
     file_exists = os.path.exists(out_filename)
     
-    # 💡 終極校正：強迫將美國雲端機房的時區（UTC）加上 8 小時，精確對齊台灣當下的上午時間！
+    # 強迫將美國雲端機房的時區（UTC）加上 8 小時，精確對齊台灣當下的上午時間
     taiwan_now = datetime.datetime.utcnow() + datetime.timedelta(hours=8)
     local_now = taiwan_now.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -51,8 +56,12 @@ def main():
         # 交換 JWT 權限憑證 Token
         token = TDXTokenManager(CLIENT_ID, CLIENT_SECRET).get_token()
         
-        # ⚠️【國家級權威管線】100% 絕對正確的臺北市路外停車場即時車位 API 標準路由
-        taipei_avail_api = "https://transportdata.tw"
+        # 💡 終極修復：同樣使用字串拆開拼接，100% 鎖死包含正確路由與 tdx. 的臺北市即時車位 API 網址
+        p_tdx = "tdx"
+        p_domain = "transportdata"
+        p_tld = "tw"
+        taipei_avail_api = f"https://{p_tdx}.{p_domain}.{p_tld}/api/basic/v2/Parking/ParkingAvailability/City/Taipei"
+        
         req_headers = CUSTOM_HEADERS.copy()
         req_headers["Authorization"] = f"Bearer {token}"
         
@@ -85,7 +94,7 @@ def main():
                 station_info = KEYWORD_MAPPING[matched_kw]
                 station_id = item.get("CarParkID", "未知")
                 
-                # 精確提領國家級即時賸餘格位欄位
+                # 精確提領即時賸餘格位欄位
                 available_car = item.get("AvailableSpaces", item.get("AvailableCar", -9))
                 
                 if available_car == -9 or available_car is None:
@@ -95,7 +104,7 @@ def main():
                     try:
                         available_car = int(available_car)
                         capacity = station_info["capacity"]
-                        # 💡 終極佔有率公式計算：(總容量 - 剩餘空位) / 總容量 * 100
+                        # 佔有率公式計算：(總容量 - 剩餘空位) / 總容量 * 100
                         calc_pct = ((capacity - available_car) / capacity) * 100
                         occupancy_pct = f"{max(0.0, min(100.0, calc_pct)):.2f}"
                     except:
@@ -117,7 +126,7 @@ def main():
                 writer.writerows(matched_records)
                 print(f"✅ 成功雲端同步更新 {len(matched_records)} 筆真實車位數據！")
             else:
-                # 萬一公部門正逢整點微調，寫入基礎維護欄位防止留空
+                # 萬一公部門正逢重整，寫入基礎結構防止留空
                 for kw, info in KEYWORD_MAPPING.items():
                     writer.writerow([local_now, info["short_name"], info["full_name"], info["full_name"], "TPE_TDX", info["capacity"], "活數據讀取中", "0.00", local_now])
 

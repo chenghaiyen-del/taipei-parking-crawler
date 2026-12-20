@@ -1,147 +1,183 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+"""
+臺北市觀光商圈研究場站｜TDX 路外停車場即時車位擷取 v3（建議修正版）
+
+與 crawler.py 的主要差異：
+1. 以「場站代碼 CarParkID」白名單比對，不再用名稱關鍵字（舊版會把「萬華車站」「Times和平東路」等
+   13 座非研究場站一起抓進來，且套用錯誤的總格位數）。
+2. 原始值照實保存：AvailableSpaces 原始值、TDX 回傳的 TotalSpaces、更新時間、ServiceStatus 等
+   另存欄位；數值欄位不寫入中文字，缺值留空，另以 status 欄標記原因。
+3. 不再把佔有率夾在 0–100%；超出範圍照實記錄並標記 out_of_range，留待清理階段處理。
+4. 支援 --loop：單次執行內每 N 秒擷取一次、持續 M 分鐘（搭配 GitHub Actions 每 6 小時觸發一次，
+   可得到穩定的 1 分鐘間隔，且不受排程延遲影響）。
+5. API 整批失敗時也寫一列 status=fetch_failed，讓資料缺口看得見。
+6. 每天一個 CSV（data/YYYY-MM-DD.csv），避免單一檔案無限長大。
+
+注意：本程式未在 TDX 實際連線測試過，第一次執行請先用 --once 檢查輸出欄位。
+"""
+import argparse
 import csv
-import datetime
+import datetime as dt
+import json
 import os
+import time
+from zoneinfo import ZoneInfo
+
 import requests
 
-CLIENT_ID = os.environ.get("TDX_CLIENT_ID")
-CLIENT_SECRET = os.environ.get("TDX_CLIENT_SECRET")
+TZ = ZoneInfo("Asia/Taipei")
+AUTH_URL = "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"
+AVAIL_URL = "https://tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/ParkingAvailability/City/Taipei"
 
-# 使用模糊關鍵字包含比對，只要政府名稱內含關鍵字就絕對捕捉
-KEYWORD_MAPPING = {
-    "松壽": {"short_name": "松壽", "capacity": 446, "full_name": "松壽廣場地下停車場"},
-    "峨眉": {"short_name": "峨眉", "capacity": 507, "full_name": "峨眉立體停車場"},
-    "萬華": {"short_name": "萬華國中", "capacity": 497, "full_name": "萬華國中地下停車場"},
-    "金華": {"short_name": "金華", "capacity": 189, "full_name": "金華公園地下停車場"},
-    "和平": {"short_name": "師大和平", "capacity": 136, "full_name": "師大和平校區Ⅰ運動場地下停車場"},
+# 研究場站白名單（代碼取自 2026-12-15 TDX 實際回傳；capacity_ref 為論文設定值，僅作對照）
+STATIONS = {
+    "TPE0070": {"short_name": "松壽", "district": "信義", "capacity_ref": 446},
+    "TPE0006": {"short_name": "峨眉", "district": "西門町", "capacity_ref": 507},
+    "TPE0690": {"short_name": "萬華國中", "district": "西門町", "capacity_ref": 497},
+    "TPE0086": {"short_name": "金華公園", "district": "永康", "capacity_ref": 189},
+    "TPE0066": {"short_name": "師大和平I", "district": "永康", "capacity_ref": 136},
 }
 
-CUSTOM_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    "Accept": "application/json"
-}
+HEADER = [
+    "poll_time",          # 本程式擷取時間（台北時間）
+    "car_park_id", "short_name", "district", "tdx_name",
+    "capacity_ref",       # 論文設定總格位
+    "tdx_total_spaces",   # TDX 回傳總格位（若有）
+    "available_raw",      # AvailableSpaces 原始值（可能為 -9、空值）
+    "available",          # 清理後數值；無效時留空
+    "occupancy_pct",      # 以 capacity_ref 計算；無效時留空
+    "src_update_time",    # 政府端 SrcUpdateTime
+    "data_collect_time",  # TDX DataCollectTime
+    "service_status", "full_status", "charge_status",
+    "availabilities_json",  # 各車種分項原始資料（如有）
+    "status",             # ok / missing_value / out_of_range / not_returned / fetch_failed
+]
 
-class TDXTokenManager:
+
+class TDXClient:
     def __init__(self, client_id, client_secret):
-        self.client_id = client_id
-        self.client_secret = client_secret
+        if not client_id or not client_secret:
+            raise ValueError("缺少 TDX_CLIENT_ID / TDX_CLIENT_SECRET")
+        self.client_id = client_id.strip()
+        self.client_secret = client_secret.strip()
+        self.token = None
+        self.token_expiry = 0.0
 
-    def get_token(self):
-        if not self.client_id or not self.client_secret:
-            raise ValueError("找不到 TDX_CLIENT_ID 或 TDX_CLIENT_SECRET，請檢查 GitHub Secrets 設定。")
-
-        auth_url = "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"
-        payload = {
+    def _get_token(self):
+        if self.token and time.time() < self.token_expiry - 300:
+            return self.token
+        res = requests.post(AUTH_URL, data={
             "grant_type": "client_credentials",
-            "client_id": self.client_id.strip(),
-            "client_secret": self.client_secret.strip(),
-        }
-        res = requests.post(auth_url, data=payload, headers=CUSTOM_HEADERS, timeout=15)
-        if not res.ok:
-            print(f"Token 取得失敗，狀態碼: {res.status_code}, 回應: {res.text}")
+            "client_id": self.client_id,
+            "client_secret": self.client_secret,
+        }, timeout=15)
         res.raise_for_status()
-        return res.json().get("access_token")
+        body = res.json()
+        self.token = body["access_token"]
+        self.token_expiry = time.time() + int(body.get("expires_in", 3600))
+        return self.token
 
-def main():
-    out_filename = "taipei_parking_history_database.csv"
-    file_exists = os.path.exists(out_filename)
-
-    # 強迫將美國雲端機房的時區（UTC）加上 8 小時，精確對齊台灣時間
-    taiwan_now = datetime.datetime.utcnow() + datetime.timedelta(hours=8)
-    local_now = taiwan_now.strftime("%Y-%m-%d %H:%M:%S")
-
-    try:
-        token = TDXTokenManager(CLIENT_ID, CLIENT_SECRET).get_token()
-
-        # 【已修正】改為 v1 路外停車場 (OffStreet) 正確端點
-        taipei_avail_api = "https://tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/ParkingAvailability/City/Taipei"
-
-        req_headers = CUSTOM_HEADERS.copy()
-        req_headers["Authorization"] = f"Bearer {token}"
-
-        # 【已修正】移除多餘的 "_" 時間戳記參數
+    def fetch(self):
         res = requests.get(
-            taipei_avail_api,
-            headers=req_headers,
+            AVAIL_URL,
+            headers={"Authorization": f"Bearer {self._get_token()}", "Accept": "application/json"},
             params={"$format": "JSON"},
             timeout=20,
         )
-        if not res.ok:
-            print(f"API 請求失敗，狀態碼: {res.status_code}, 回應: {res.text}")
         res.raise_for_status()
-        raw_payload = res.json()
+        payload = res.json()
+        if isinstance(payload, list):
+            return payload
+        return payload.get("ParkingAvailabilities", [])
 
-        data_list = raw_payload if isinstance(raw_payload, list) else raw_payload.get("ParkingAvailabilities", [])
-        print(f"本次 API 共回傳 {len(data_list)} 筆停車場資料")
-        matched_records = []
 
-        for item in data_list:
-            cp_name_node = item.get("CarParkName", {})
-            if isinstance(cp_name_node, dict):
-                official_name = cp_name_node.get("Zh_tw", "").strip()
-            else:
-                official_name = str(cp_name_node).strip()
+def _name(item):
+    node = item.get("CarParkName", "")
+    return (node.get("Zh_tw", "") if isinstance(node, dict) else str(node)).strip()
 
-            if not official_name:
-                continue
 
-            matched_kw = None
-            for kw in KEYWORD_MAPPING.keys():
-                if kw in official_name:
-                    matched_kw = kw
-                    break
+def _int_or_none(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
 
-            if matched_kw:
-                station_info = KEYWORD_MAPPING[matched_kw]
-                station_id = item.get("CarParkID", "未知")
-                available_car = item.get("AvailableSpaces", item.get("AvailableCar", -9))
 
-                if available_car == -9 or available_car is None:
-                    available_car = "設備維護中"
-                    occupancy_pct = "無即時格位"
-                else:
-                    try:
-                        available_car = int(available_car)
-                        capacity = station_info["capacity"]
-                        calc_pct = ((capacity - available_car) / capacity) * 100
-                        occupancy_pct = f"{max(0.0, min(100.0, calc_pct)):.2f}"
-                    except Exception:
-                        occupancy_pct = "計算錯誤"
+def build_rows(items, poll_time):
+    by_id = {it.get("CarParkID"): it for it in items}
+    rows = []
+    for cid, info in STATIONS.items():
+        base = [poll_time, cid, info["short_name"], info["district"]]
+        it = by_id.get(cid)
+        if it is None:
+            rows.append(base + ["", info["capacity_ref"], "", "", "", "", "", "", "", "", "", "", "not_returned"])
+            continue
+        raw = it.get("AvailableSpaces")
+        avail = _int_or_none(raw)
+        cap = info["capacity_ref"]
+        if avail is None or avail < 0:          # -9、-1、None 等一律視為缺值
+            status, avail_out, occ = "missing_value", "", ""
+        elif avail > cap:
+            status, avail_out, occ = "out_of_range", avail, f"{(cap - avail) / cap * 100:.2f}"
+        else:
+            status, avail_out, occ = "ok", avail, f"{(cap - avail) / cap * 100:.2f}"
+        rows.append(base + [
+            _name(it), cap, it.get("TotalSpaces", ""), "" if raw is None else raw,
+            avail_out, occ,
+            it.get("SrcUpdateTime", ""), it.get("DataCollectTime", ""),
+            it.get("ServiceStatus", ""), it.get("FullStatus", ""), it.get("ChargeStatus", ""),
+            json.dumps(it.get("Availabilities", []), ensure_ascii=False),
+            status,
+        ])
+    return rows
 
-                realtime_clock = item.get("SrcUpdateTime") or item.get("DataCollectTime") or local_now
-                if "T" in realtime_clock:
-                    realtime_clock = realtime_clock.replace("T", " ").split("+")[0]
 
-                matched_records.append([
-                    local_now,
-                    station_info["short_name"],
-                    station_info["full_name"],
-                    official_name,
-                    station_id,
-                    station_info["capacity"],
-                    available_car,
-                    occupancy_pct,
-                    realtime_clock,
-                ])
+def append_rows(rows, out_dir, now):
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, f"{now:%Y-%m-%d}.csv")
+    new = not os.path.exists(path)
+    with open(path, "a", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(HEADER)
+        w.writerows(rows)
+    return path
 
-        with open(out_filename, "a", newline="", encoding="utf-8-sig") as f:
-            writer = csv.writer(f)
-            if not file_exists:
-                writer.writerow([
-                    "電腦紀錄時間", "研究場站簡稱", "設定對照完整名稱", "TDX系統原名",
-                    "場站官方代碼", "總格位數", "即時剩餘車位", "即時佔有率(%)", "政府端刷新時間"
-                ])
 
-            if matched_records:
-                writer.writerows(matched_records)
-                print(f"✅ 成功雲端同步更新 {len(matched_records)} 筆真實車位數據！")
-            else:
-                print("⚠️ 本次未比對到任何目標停車場，請確認關鍵字設定。")
+def poll_once(client, out_dir):
+    now = dt.datetime.now(TZ)
+    poll_time = now.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        rows = build_rows(client.fetch(), poll_time)
+    except Exception as e:  # 整批失敗也留紀錄
+        print(f"[{poll_time}] 擷取失敗：{e}")
+        rows = [[poll_time, cid, s["short_name"], s["district"], "", s["capacity_ref"]]
+                + [""] * 10 + ["fetch_failed"] for cid, s in STATIONS.items()]
+    path = append_rows(rows, out_dir, now)
+    ok = sum(r[-1] == "ok" for r in rows)
+    print(f"[{poll_time}] 寫入 {len(rows)} 列（ok={ok}）→ {path}")
 
-    except Exception as e:
-        print(f"雲端擷取異常: {e}")
-        raise e
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--once", action="store_true", help="只擷取一次")
+    ap.add_argument("--loop", action="store_true", help="持續擷取")
+    ap.add_argument("--interval", type=int, default=60, help="擷取間隔秒數（預設 60）")
+    ap.add_argument("--minutes", type=int, default=350, help="--loop 持續分鐘數（預設 350，小於 GitHub 6 小時上限）")
+    ap.add_argument("--out", default="data", help="輸出資料夾")
+    args = ap.parse_args()
+
+    client = TDXClient(os.environ.get("TDX_CLIENT_ID"), os.environ.get("TDX_CLIENT_SECRET"))
+    if not args.loop:
+        poll_once(client, args.out)
+        return
+    end = time.time() + args.minutes * 60
+    while time.time() < end:
+        t0 = time.time()
+        poll_once(client, args.out)
+        time.sleep(max(0, args.interval - (time.time() - t0)))
+
 
 if __name__ == "__main__":
     main()

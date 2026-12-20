@@ -1,45 +1,45 @@
-name: Taipei Parking Auto Downloader
+# 建議修正版排程：每 6 小時啟動一次，單次執行內每 60 秒擷取、持續約 5 小時 50 分
+# 前提：儲存庫設為 Public（標準 GitHub-hosted runner 在公開儲存庫免費，不扣每月額度）
+# TDX 金鑰仍放在 Secrets，公開儲存庫也不會外露
+name: Taipei Parking Crawler v3
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '0 */6 * * *'   # UTC 00/06/12/18 時 = 台北 08/14/20/02 時
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: parking-crawler
+  cancel-in-progress: false
+
 jobs:
-  run-crawler:
+  crawl:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 360
     steps:
-    - name: 1. 複製雲端程式碼
-      uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-    - name: 2. 初始化 Python 環境
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.10'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
-    - name: 3. 安裝 requests 連線套件
-      run: pip install requests
+      - run: pip install requests
 
-    - name: 4. 執行標準單次下載更新
-      env:
-        TDX_CLIENT_ID: ${{ secrets.TDX_CLIENT_ID }}
-        TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
-      run: python crawler.py
+      - name: 擷取（每 60 秒一次，持續 350 分鐘）
+        env:
+          TDX_CLIENT_ID: ${{ secrets.TDX_CLIENT_ID }}
+          TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
+        run: python crawler_v3.py --loop --interval 60 --minutes 350 --out data
 
-    - name: 5. 將更新後的 CSV 推回儲存庫累積
-      run: |
-        git config user.name "github-actions[bot]"
-        git config user.email "github-actions[bot]@users.noreply.github.com"
-        git add taipei_parking_history_database.csv
-        git commit -m "chore: update parking data" || echo "No changes to commit"
-        git push
-
-    - name: 6. 上傳 Artifacts 保險箱
-      uses: actions/upload-artifact@v4
-      with:
-        name: taipei_parking_data_package
-        path: taipei_parking_history_database.csv
+      - name: 推回儲存庫
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/
+          git commit -m "data: $(date -u +%Y-%m-%dT%H:%MZ)" || echo "No changes"
+          git pull --rebase
+          git push

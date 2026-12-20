@@ -32,7 +32,7 @@ jobs:
         env:
           TDX_CLIENT_ID: ${{ secrets.TDX_CLIENT_ID }}
           TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
-        run: python crawler_v3.py --loop --interval 60 --minutes 350 --out data
+        run: python crawler_v3.py --once --out data
 
       - name: 推回儲存庫
         if: always()

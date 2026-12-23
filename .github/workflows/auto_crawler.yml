@@ -1,6 +1,3 @@
-# 建議修正版排程：每 6 小時啟動一次，單次執行內每 60 秒擷取、持續約 5 小時 50 分
-# 前提：儲存庫設為 Public（標準 GitHub-hosted runner 在公開儲存庫免費，不扣每月額度）
-# TDX 金鑰仍放在 Secrets，公開儲存庫也不會外露
 name: Taipei Parking Crawler v3
 
 on:
@@ -21,6 +18,8 @@ jobs:
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -39,7 +38,38 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          
+          # 1. 先把這 350 分鐘抓到的檔案備份到暫存資料夾
+          mkdir -p /tmp/backup_data
+          cp -r data/* /tmp/backup_data/ || true
+          
+          # 2. 還原工作區並強制拉取 GitHub 上最新的檔案狀態
+          git checkout -- .
+          git clean -fd
+          git pull origin main
+          
+          # 3. 將剛剛備份的新資料合併寫入（若同檔名已存在，保留舊內容並附加新內容，去除重複標題列）
+          python3 -c '
+          import glob, os
+          for src in glob.glob("/tmp/backup_data/*.csv"):
+              filename = os.path.basename(src)
+              dst = os.path.join("data", filename)
+              if os.path.exists(dst):
+                  with open(dst, "r", encoding="utf-8") as f:
+                      existing_lines = f.readlines()
+                  with open(src, "r", encoding="utf-8") as f:
+                      new_lines = f.readlines()
+                  # 略過新檔案的第一行標題列，把數據接在後面
+                  if len(new_lines) > 1:
+                      with open(dst, "a", encoding="utf-8") as f:
+                          f.writelines(new_lines[1:])
+              else:
+                  os.makedirs("data", exist_ok=True)
+                  with open(src, "r", encoding="utf-8") as f_in, open(dst, "w", encoding="utf-8") as f_out:
+                      f_out.write(f_in.read())
+          '
+          
+          # 4. 提交並推送
           git add data/
           git commit -m "data: $(date -u +%Y-%m-%dT%H:%MZ)" || echo "No changes"
-          git pull --rebase
           git push

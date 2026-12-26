@@ -33,13 +33,11 @@ jobs:
           TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
         run: python crawler_v3.py --loop --interval 60 --minutes 350 --out data
 
-      - name: 合併、壓縮並同步至 Google Drive 與 GitHub
+      - name: 合併、壓縮並推回儲存庫
         if: always()
-        env:
-          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.email "github-actions[bot]@https://github.com"
           
           # 1. 先把這 350 分鐘抓到的檔案備份到暫存資料夾
           mkdir -p /tmp/backup_data
@@ -50,7 +48,7 @@ jobs:
           git clean -fd
           git pull origin main
           
-          # 3. 修正版合併腳本：自動相容 .csv 與 .csv.gz，合併後統一壓縮成 .csv.gz
+          # 3. 合併新舊資料並統一壓縮成 .csv.gz
           python3 -c '
           import glob, os, gzip
 
@@ -64,7 +62,7 @@ jobs:
 
           os.makedirs("data", exist_ok=True)
 
-          # 先把倉庫裡既有的未壓縮大 CSV 轉成 .csv.gz 並刪除原檔，徹底解決 100MB 限制
+          # 先把倉庫裡既有的未壓縮 CSV 轉成 .csv.gz 並刪除原檔，解決 100MB 限制
           for old_csv in glob.glob("data/*.csv"):
               gz_path = old_csv + ".gz"
               lines = read_lines(old_csv)
@@ -89,17 +87,7 @@ jobs:
                       f_out.writelines(new_lines)
           '
           
-          # 4. 安裝 rclone 並將 data 資料夾同步備份到 Google Drive
-          if [ -n "$RCLONE_CONF" ]; then
-            curl -O https://rclone.org
-            unzip -q rclone-current-linux-amd64.zip
-            sudo cp rclone-*-linux-amd64/rclone /usr/local/bin/
-            mkdir -p ~/.config/rclone
-            echo "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
-            rclone copy data/ gdrive:Taipei_Parking_Data/ --progress
-          fi
-          
-          # 5. 提交並推送回 GitHub（此時全部都是小體積的 .csv.gz）
+          # 4. 提交並推送回 GitHub
           git add data/
-          git commit -m "data: $(date -u +%Y-%m-%dT%H:%MZ)" || echo "No changes"
+          git commit -m "data: $(date -u +'%Y-%m-%dT%H:%MZ')" || echo "No changes"
           git push

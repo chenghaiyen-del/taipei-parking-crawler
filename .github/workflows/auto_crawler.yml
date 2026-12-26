@@ -51,7 +51,7 @@ jobs:
           # 3. 將剛剛備份的新資料合併寫入（若同檔名已存在，保留舊內容並附加新內容，去除重複標題列）
           python3 -c '
           import glob, os
-          for src in glob.glob("/tmp/backup_data/*.csv"):
+          for src in glob.glob("/tmp/backup_data/*.csv.gz"):
               filename = os.path.basename(src)
               dst = os.path.join("data", filename)
               if os.path.exists(dst):

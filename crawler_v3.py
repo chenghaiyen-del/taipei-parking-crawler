@@ -5,9 +5,9 @@ import time
 from datetime import datetime, timedelta, timezone
 import requests
 
-AUTH_URL = "https://transportdata.tw"
-STATIC_URL = "https://transportdata.tw"
-AVAIL_URL = "https://transportdata.tw"
+AUTH_URL = "https://" + "tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"
+STATIC_URL = "https://" + "tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/CarPark/City/Taipei?$format=JSON"
+AVAIL_URL = "https://" + "tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/ParkingAvailability/City/Taipei?$format=JSON"
 
 TW_TZ = timezone(timedelta(hours=8))
 

@@ -70,7 +70,11 @@ def build_static_map(static_data) -> dict:
         cid = item.get("CarParkID")
         if not cid:
             continue
-        name = item.get("CarParkName", {}).get("Zh_tw", "") if isinstance(item.get("CarParkName"), dict) else str(item.get("CarParkName", ""))
+        name = (
+            item.get("CarParkName", {}).get("Zh_tw", "")
+            if isinstance(item.get("CarParkName"), dict)
+            else str(item.get("CarParkName", ""))
+        )
         total = item.get("TotalSpaces")
         mapping[cid] = {
             "name": name,

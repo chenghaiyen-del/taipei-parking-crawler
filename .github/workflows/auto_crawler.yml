@@ -33,7 +33,7 @@ jobs:
           TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
         run: python crawler_v3.py --loop --interval 60 --minutes 350 --out data
 
-      - name: 合併、壓縮並推回儲存庫
+      - name: 合併、壓縮（自動分卷）並推回儲存庫
         if: always()
         run: |
           git config user.name "github-actions[bot]"
@@ -48,9 +48,11 @@ jobs:
           git clean -fd
           git pull origin main
           
-          # 3. 合併新舊資料並統一壓縮成 .csv.gz
+          # 3. 合併新舊資料、自動拆分大檔案並壓縮成 .csv.gz
           python3 -c '
           import glob, os, gzip
+
+          MAX_BYTES = 45 * 1024 * 1024  # 單檔壓縮後上限設為 45 MB（避開 50MB 警告與 100MB 限制）
 
           def read_lines(filepath):
               if filepath.endswith(".gz"):
@@ -60,31 +62,65 @@ jobs:
                   with open(filepath, "r", encoding="utf-8") as f:
                       return f.readlines()
 
+          def write_split_gz(base_prefix, lines):
+              if not lines:
+                  return
+              header = lines[0]
+              rows = lines[1:]
+              
+              # 先移除同日期的舊分卷，避免資料重複
+              for old_part in glob.glob(f"{base_prefix}*.csv.gz"):
+                  os.remove(old_part)
+
+              part = 1
+              out_path = f"{base_prefix}_part{part}.csv.gz"
+              f_out = gzip.open(out_path, "wt", encoding="utf-8")
+              f_out.write(header)
+
+              for i, row in enumerate(rows):
+                  f_out.write(row)
+                  # 每寫入 5000 筆檢查一次壓縮檔大小
+                  if i % 5000 == 0:
+                      f_out.flush()
+                      if os.path.getsize(out_path) >= MAX_BYTES:
+                          f_out.close()
+                          part += 1
+                          out_path = f"{base_prefix}_part{part}.csv.gz"
+                          f_out = gzip.open(out_path, "wt", encoding="utf-8")
+                          f_out.write(header)
+              f_out.close()
+
           os.makedirs("data", exist_ok=True)
 
-          # 先把倉庫裡既有的未壓縮 CSV 轉成 .csv.gz 並刪除原檔，解決 100MB 限制
+          # 處理倉庫裡既有的未壓縮 CSV（含 2026-12-21.csv）並自動分卷壓縮
           for old_csv in glob.glob("data/*.csv"):
-              gz_path = old_csv + ".gz"
+              prefix = old_csv[:-4]  # 去掉 .csv
               lines = read_lines(old_csv)
-              with gzip.open(gz_path, "wt", encoding="utf-8") as f_out:
-                  f_out.writelines(lines)
+              write_split_gz(prefix, lines)
               os.remove(old_csv)
 
-          # 合併新抓下來的資料
+          # 處理這次新抓下來的資料，與當天既有分卷合併後再重新分卷壓縮
           for src in glob.glob("/tmp/backup_data/*.csv*"):
               base = os.path.basename(src)
-              if not base.endswith(".gz"):
-                  base += ".gz"
-              dst = os.path.join("data", base)
-              new_lines = read_lines(src)
+              date_str = base.split(".")[0].split("_part")[0]
+              prefix = os.path.join("data", date_str)
               
-              if os.path.exists(dst):
-                  if len(new_lines) > 1:
-                      with gzip.open(dst, "at", encoding="utf-8") as f_out:
-                          f_out.writelines(new_lines[1:])
+              all_lines = []
+              existing_parts = sorted(glob.glob(f"{prefix}*.csv.gz"))
+              for p in existing_parts:
+                  p_lines = read_lines(p)
+                  if not all_lines:
+                      all_lines.extend(p_lines)
+                  else:
+                      all_lines.extend(p_lines[1:])
+              
+              new_lines = read_lines(src)
+              if not all_lines:
+                  all_lines.extend(new_lines)
               else:
-                  with gzip.open(dst, "wt", encoding="utf-8") as f_out:
-                      f_out.writelines(new_lines)
+                  all_lines.extend(new_lines[1:])
+
+              write_split_gz(prefix, all_lines)
           '
           
           # 4. 提交並推送回 GitHub

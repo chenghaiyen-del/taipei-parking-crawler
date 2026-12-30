@@ -11,6 +11,15 @@ AVAIL_URL = "https://" + "tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/Pa
 
 TW_TZ = timezone(timedelta(hours=8))
 
+# 指定擷取的場站代碼白名單
+TARGET_IDS = {
+    "TPE0070",  # 松壽
+    "TPE0006",  # 峨眉
+    "TPE0690",  # 萬華國中
+    "TPE0086",  # 金華公園
+    "TPE0066",  # 師大和平I
+}
+
 CSV_HEADERS = [
     "poll_time",
     "car_park_id",
@@ -68,7 +77,7 @@ def build_static_map(static_data) -> dict:
     mapping = {}
     for item in parks:
         cid = item.get("CarParkID")
-        if not cid:
+        if not cid or cid not in TARGET_IDS:
             continue
         name = (
             item.get("CarParkName", {}).get("Zh_tw", "")
@@ -100,7 +109,7 @@ def poll_once(client: TDXClient, static_map: dict, out_dir: str):
     rows_to_write = []
     for item in avails:
         cid = item.get("CarParkID", "")
-        if not cid:
+        if cid not in TARGET_IDS:
             continue
 
         info = static_map.get(cid, {})
@@ -159,7 +168,7 @@ def main():
     client = TDXClient(client_id, client_secret)
     static_data = client.fetch_json(STATIC_URL)
     static_map = build_static_map(static_data)
-    print(f"成功載入 {len(static_map)} 處停車場靜態基本資料")
+    print(f"成功載入 {len(static_map)} 處指定停車場靜態基本資料")
 
     if not args.loop:
         poll_once(client, static_map, args.out)
